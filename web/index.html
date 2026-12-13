@@ -1695,7 +1695,7 @@ let aliyunSdkPromise = null;
 let captchaGen = 0;
 
 function esc(s){
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 function toast(msg, isErr){
@@ -1937,7 +1937,7 @@ function handleExternalAnchorClick(el){
 }
 
 function copyText(txt){
-  const value = String(txt ?? '');
+  const value = String(txt == null ? '' : txt);
   if (isAndroidApp() && typeof window.AutoClawAndroid.copyText === 'function'){
     try {
       window.AutoClawAndroid.copyText(value);
