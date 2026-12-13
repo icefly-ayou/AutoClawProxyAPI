@@ -1838,7 +1838,7 @@ async function changePanelPassword(){
 function toggleMobileMore(open){
   const mask = document.getElementById('mobileMoreMask');
   if (!mask) return;
-  mask.classList.toggle('open', !!open);
+  mask.style.display = open ? 'flex' : 'none';
 }
 
 function syncMobileNav(tab){
@@ -2710,11 +2710,15 @@ async function saveRegionBinding(reg){
 }
 
 function openProxyImportModal(){
-  document.getElementById('proxyImportReport').innerHTML = '';
-  document.getElementById('proxyImportModal').classList.add('open');
+  const modal = document.getElementById('proxyImportModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  const report = document.getElementById('proxyImportReport');
+  if (report) report.innerHTML = '';
 }
 function closeProxyImportModal(){
-  document.getElementById('proxyImportModal').classList.remove('open');
+  const modal = document.getElementById('proxyImportModal');
+  if (modal) modal.style.display = 'none';
 }
 
 async function submitProxyImport(){
@@ -3125,7 +3129,9 @@ async function clearServerLogs(){
 
 /* ====== 添加账号与编辑别名 ====== */
 async function openAddModal(mode){
-  document.getElementById('addModal').classList.add('open');
+  const modal = document.getElementById('addModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
   switchAddMode(mode || 'sms');
   await Promise.all([loadProxies(), loadMihomoStatus()]);
   fillLoginExitSelect(document.getElementById('smsLoginExit'), true);
@@ -3133,7 +3139,10 @@ async function openAddModal(mode){
   updateLoginNodeHint('sms');
   updateLoginNodeHint('oauth');
 }
-function closeAddModal(){ document.getElementById('addModal').classList.remove('open'); }
+function closeAddModal(){
+  const modal = document.getElementById('addModal');
+  if (modal) modal.style.display = 'none';
+}
 function switchAddMode(mode){
   ['sms','oauth','json'].forEach(m => {
     document.getElementById('addTab' + m[0].toUpperCase() + m.slice(1)).classList.toggle('active', m === mode);
@@ -3354,11 +3363,18 @@ async function exportAccounts(){
 }
 
 function openBulkImportModal(){
-  document.getElementById('bulkImpResult').innerHTML = '';
-  document.getElementById('bulkImpFile').value = '';
-  document.getElementById('bulkImportModal').classList.add('open');
+  const modal = document.getElementById('bulkImportModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  const result = document.getElementById('bulkImpResult');
+  const file = document.getElementById('bulkImpFile');
+  if (result) result.innerHTML = '';
+  if (file) file.value = '';
 }
-function closeBulkImportModal(){ document.getElementById('bulkImportModal').classList.remove('open'); }
+function closeBulkImportModal(){
+  const modal = document.getElementById('bulkImportModal');
+  if (modal) modal.style.display = 'none';
+}
 
 function readBulkImportFile(input){
   const file = input.files && input.files[0];
