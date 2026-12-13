@@ -32,6 +32,8 @@ android {
 
     buildTypes {
         release {
+            // Install alongside the official build; keep its data untouched.
+            applicationIdSuffix ".compat"
             minifyEnabled false
             shrinkResources false
             def ksFile = file("../keystore/autoclaw2api-release.jks")
