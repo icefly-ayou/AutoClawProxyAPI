@@ -924,9 +924,9 @@ body.is-android-app .term{border:none;border-radius:0;box-shadow:none}
       <!-- 2. 账号管理 -->
       <section id="tab-accounts" class="panel-section">
         <div class="toolbar">
-          <button class="btn primary" onclick="openAddModal('sms')">+ 添加账号</button>
+          <button class="btn primary" data-ac-compat="add" onclick="openAddModal('sms')">+ 添加账号</button>
           <button class="btn" onclick="refreshBalances()">↻ 刷新全部余额</button>
-          <button class="btn" onclick="openBulkImportModal()">⬆ 批量导入</button>
+          <button class="btn" data-ac-compat="bulk" onclick="openBulkImportModal()">⬆ 批量导入</button>
           <button class="btn" onclick="exportAccounts()">⬇ 导出账号</button>
           <button class="btn" onclick="batchAction('enable')">批量启用</button>
           <button class="btn warn" onclick="batchAction('disable')">批量停用</button>
@@ -1073,7 +1073,7 @@ body.is-android-app .term{border:none;border-radius:0;box-shadow:none}
           <div class="box-title">
             <span>代理节点池</span>
             <div class="toolbar" style="margin-bottom:0">
-              <button class="btn primary" onclick="openProxyImportModal()">+ 批量导入代理</button>
+              <button class="btn primary" data-ac-compat="proxy" onclick="openProxyImportModal()">+ 批量导入代理</button>
               <button class="btn" onclick="probeAllProxies()">⚡ 全部测活</button>
               <button class="btn sm" onclick="loadProxies()">↻ 刷新</button>
             </div>
@@ -1643,7 +1643,7 @@ body.is-android-app .term{border:none;border-radius:0;box-shadow:none}
     <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
     <span>密钥</span>
   </button>
-  <button id="mobileMoreBtn" data-more="1" onclick="toggleMobileMore(true)">
+  <button id="mobileMoreBtn" data-more="1" data-ac-compat="more" onclick="toggleMobileMore(true)">
     <svg viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
     <span id="mobileMoreLabel">更多</span>
   </button>
@@ -3562,6 +3562,40 @@ if (isAndroidApp()){
 }
 applyTheme(currentTheme);
 syncMobileNav('overview');
+/* Android WebView compatibility: reveal entry layers before legacy handlers. */
+(function installAndroidModalFallback(){
+  document.addEventListener('click', function(ev){
+    var node = ev.target;
+    while(node && node !== document && !(node.getAttribute && node.getAttribute('data-ac-compat'))) node = node.parentNode;
+    if(!node || node === document) return;
+    var kind = node.getAttribute('data-ac-compat');
+    var id = kind === 'add' ? 'addModal' : kind === 'bulk' ? 'bulkImportModal' : kind === 'proxy' ? 'proxyImportModal' : kind === 'more' ? 'mobileMoreMask' : '';
+    if(!id) return;
+    var layer = document.getElementById(id);
+    if(!layer) {
+      if(typeof toast === 'function') toast('兼容层：找不到弹层 ' + id, true);
+      return;
+    }
+    layer.style.position = 'fixed';
+    layer.style.top = '0';
+    layer.style.right = '0';
+    layer.style.bottom = '0';
+    layer.style.left = '0';
+    layer.style.zIndex = '2147483000';
+    layer.style.display = 'flex';
+    layer.style.visibility = 'visible';
+    layer.style.opacity = '1';
+    if(typeof toast === 'function') toast('已触发 ' + (kind === 'more' ? '更多菜单' : '弹窗') + ' 兼容显示');
+  }, true);
+  window.addEventListener('error', function(ev){
+    if(typeof toast === 'function' && ev && ev.message) toast('页面脚本错误：' + ev.message, true);
+  });
+  window.addEventListener('unhandledrejection', function(ev){
+    var reason = ev && ev.reason;
+    if(typeof toast === 'function') toast('页面异步错误：' + (reason && reason.message ? reason.message : String(reason)), true);
+  });
+})();
+
 checkPanelAuthAndBoot();
 setInterval(() => {
   if (document.getElementById('authGate').classList.contains('open')) return;
