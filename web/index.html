@@ -794,7 +794,7 @@ body.is-android-app .term{border:none;border-radius:0;box-shadow:none}
       <span class="dot" style="background:#27c93f"></span>
       <span class="t">autoclaw2api: ~/gateway — zsh</span>
       <div class="right">
-        <span id="hdrVersion">v1.3.0</span>
+        <span id="hdrVersion">v1.3.1</span>
         <div class="theme-pills">
           <button class="theme-pill active" data-theme="green" onclick="applyTheme('green')">green</button>
           <button class="theme-pill" data-theme="amber" onclick="applyTheme('amber')">amber</button>
@@ -1190,6 +1190,32 @@ body.is-android-app .term{border:none;border-radius:0;box-shadow:none}
 
       <!-- 6. 模型路由 -->
       <section id="tab-models" class="panel-section">
+        <div class="box" id="thinkingControlBox">
+          <div class="box-title">
+            <span>深度思考开关与推理档位（全模型生效）</span>
+            <span class="badge cn" id="thinkingBadge">跟随上游</span>
+          </div>
+          <div class="toolbar" id="thinkingModeBtns" style="margin-bottom:10px">
+            <button class="btn" data-tmode="disabled" onclick="setThinkingMode('disabled')">✕ 关闭 / 最低思考</button>
+            <button class="btn" data-tmode="low" onclick="setThinkingMode('low')">◐ 轻量 low</button>
+            <button class="btn" data-tmode="high" onclick="setThinkingMode('high')">● 深度 high</button>
+            <button class="btn" data-tmode="max" onclick="setThinkingMode('max')">★ 最高 max</button>
+            <button class="btn primary" data-tmode="auto" onclick="setThinkingMode('auto')">○ 跟随上游（默认）</button>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" id="thinkHideReasoning" checked onchange="saveThinkingConfig()"> 关闭思考时隐藏强制思考模型（GLM-5.3 / 5.4）的思考过程输出
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px">
+              <input type="checkbox" id="thinkAllowOverride" checked onchange="saveThinkingConfig()"> 允许客户端请求参数或后缀覆盖（-nothink / -think-low / -think-high / -think-max）
+            </label>
+          </div>
+          <div class="dim" style="font-size:12px;line-height:1.65">
+            <div><span class="hl">Auto 系列（zai_auto / zai_auto-fast）</span>：选「关闭 / 最低思考」时，自动走上游 <strong>Anthropic（Claude）格式</strong>（<span class="hl">/v1/messages</span> + <span class="hl">thinking: disabled</span>）实现<strong>真正 0 思考秒回</strong>（直连上游 OpenAI 格式无法关闭；<strong>本网关已自动双向转换</strong>，酒馆 / Cherry Studio / Claude Code 继续用 <strong>OpenAI / Responses / Claude</strong> 任意格式均可直接生效，无需手动改客户端格式）。</div>
+            <div><span class="hl">强制思考模型（GLM-5.3 / 5.3-Flash / 5.4）</span>：上游硬性禁止关闭（强关报 400）；选「关闭 / 最低思考」时自动降为上游支持的最低档 <span class="hl">reasoning_effort: low</span>（如 <span class="hl">zai_glm-5.4</span> 思考量降 75%+、耗时减半，绝不报 400），并可按需隐藏思考过程输出；也可直接切换 <span class="hl">low / high / max</span> 档位。</div>
+          </div>
+        </div>
+
         <div class="box">
           <div class="box-title">
             <span>模型展示与渠道前缀模式</span>
@@ -1683,6 +1709,7 @@ const THEMES = {
 };
 let currentTheme = localStorage.getItem('ac2a_theme') || 'green';
 let cachedRouting = { prefix_mode:'both', disabled_models:[], aliases:{} };
+let cachedThinking = { mode:'auto', hide_reasoning_when_disabled:true, allow_client_override:true };
 let cachedAccounts = [];
 let cachedProxies = [];
 let cachedMihomo = { binary_found:false, running:false, enabled:false, nodes:[], subscriptions:['','',''], download:{ status:'idle' } };
@@ -1973,7 +2000,8 @@ async function loadOverview(){
     const st = d.stats || {};
     const ps = d.proxy_stats || {};
     const ms = d.mihomo_stats || {};
-    document.getElementById('hdrVersion').textContent = d.version || 'v1.3.0';
+    document.getElementById('hdrVersion').textContent = d.version || 'v1.3.1';
+    if (d.thinking) renderThinkingUI(d.thinking);
     document.getElementById('stTotal').textContent = st.total || 0;
     document.getElementById('stRegionSplit').textContent = `国内 ${st.cn_total||0} / 国际 ${st.global_total||0}`;
     document.getElementById('stReady').textContent = st.ready_total || 0;
@@ -1981,7 +2009,9 @@ async function loadOverview(){
     document.getElementById('stBalance').textContent = Math.round(st.total_balance || 0).toLocaleString();
     document.getElementById('stProxyCnt').textContent = `${ps.healthy || 0} / ${ps.total || 0}`;
     const mhSubTxt = ms.running ? `登录桥 ${ms.healthy_nodes||0}/${ms.total_nodes||0}` : (ms.binary_found ? '登录桥已就绪' : '登录桥未下载');
-    document.getElementById('stCheckin').textContent = (d.checkin && d.checkin.enabled ? `签到 ${d.checkin.time}` : '签到未开') + ' · ' + mhSubTxt;
+    const thinkMode = (d.thinking && d.thinking.mode) || cachedThinking.mode || 'auto';
+    const thinkLabelMap = { disabled:'关闭/最低', low:'轻量 low', high:'深度 high', max:'最高 max', auto:'跟随上游' };
+    document.getElementById('stCheckin').textContent = (d.checkin && d.checkin.enabled ? `签到 ${d.checkin.time}` : '签到未开') + ' · 思考：' + (thinkLabelMap[thinkMode] || '跟随上游') + ' · ' + mhSubTxt;
     document.getElementById('stUptime').textContent = `启动于 ${d.started_at} · 监听 ${d.listen}`;
     document.getElementById('sbSummary').textContent = `在线 ${st.ready_total||0}/${st.total||0} · 代理 ${ps.healthy||0}/${ps.total||0} · 积分 ${Math.round(st.total_balance||0)}`;
 
@@ -2985,6 +3015,7 @@ async function loadModels(){
   try{
     const d = await apiFetch('/api/admin/models');
     cachedRouting = d.routing || { prefix_mode:'both', disabled_models:[], aliases:{} };
+    if (d.thinking) renderThinkingUI(d.thinking);
     document.getElementById('prefixModeSel').value = cachedRouting.prefix_mode || 'both';
     renderAliases();
 
@@ -3062,6 +3093,62 @@ async function toggleModelDisabled(modelID, disable){
   cachedRouting.disabled_models = Array.from(set);
   await saveRoutingFromUI();
 }
+function renderThinkingUI(tc){
+  cachedThinking = Object.assign({ mode:'auto', hide_reasoning_when_disabled:true, allow_client_override:true }, tc || {});
+  const mode = cachedThinking.mode || 'auto';
+  const labels = { disabled:'关闭 / 最低思考', low:'轻量 low', high:'深度 high', max:'最高 max', auto:'跟随上游' };
+  const badge = document.getElementById('thinkingBadge');
+  if (badge){
+    badge.textContent = labels[mode] || '跟随上游';
+    badge.className = 'badge ' + (mode === 'disabled' ? 'alias' : (mode === 'low' ? 'global' : 'cn'));
+  }
+  document.querySelectorAll('#thinkingModeBtns button[data-tmode]').forEach(btn => {
+    const active = btn.dataset.tmode === mode;
+    btn.classList.remove('primary', 'warn', 'danger');
+    if (active){
+      btn.classList.add(mode === 'disabled' ? 'danger' : 'primary');
+    }
+  });
+  const chkHide = document.getElementById('thinkHideReasoning');
+  if (chkHide) chkHide.checked = cachedThinking.hide_reasoning_when_disabled !== false;
+  const chkOvr = document.getElementById('thinkAllowOverride');
+  if (chkOvr) chkOvr.checked = cachedThinking.allow_client_override !== false;
+}
+
+async function setThinkingMode(mode){
+  cachedThinking.mode = mode;
+  renderThinkingUI(cachedThinking);
+  await saveThinkingConfig();
+}
+
+async function saveThinkingConfig(){
+  const chkHide = document.getElementById('thinkHideReasoning');
+  const chkOvr = document.getElementById('thinkAllowOverride');
+  const payload = {
+    mode: cachedThinking.mode || 'auto',
+    hide_reasoning_when_disabled: chkHide ? chkHide.checked : true,
+    allow_client_override: chkOvr ? chkOvr.checked : true
+  };
+  try{
+    const res = await apiFetch('/api/admin/models/routing', {
+      method: 'PUT',
+      body: JSON.stringify({ thinking: payload })
+    });
+    if (res.thinking) renderThinkingUI(res.thinking);
+    const msgMap = {
+      disabled: '已切换为「关闭 / 最低思考」（Auto 走 Anthropic 真 0 思考；GLM-5.3/5.4 自动降至 low 档）',
+      low: '已切换为「轻量思考 low」（reasoning_effort: low）',
+      high: '已切换为「深度思考 high」（reasoning_effort: high）',
+      max: '已切换为「最高思考 max」（reasoning_effort: max）',
+      auto: '已切换为「跟随上游默认」'
+    };
+    toast(msgMap[payload.mode] || '思考策略已保存并生效');
+    loadOverview();
+  } catch(e){
+    toast('保存思考设置失败: ' + e.message, true);
+  }
+}
+
 async function saveRoutingFromUI(){
   try{
     cachedRouting.prefix_mode = document.getElementById('prefixModeSel').value;

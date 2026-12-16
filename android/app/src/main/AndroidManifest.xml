@@ -11,7 +11,7 @@
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:icon="@drawable/ic_launcher"
-        android:label="AutoClaw2API"
+        android:label="AutoClaw2API 1.3.1兼容版"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="false"
         android:theme="@style/AppTheme"

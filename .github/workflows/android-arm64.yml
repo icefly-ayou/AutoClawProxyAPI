@@ -2,7 +2,7 @@ name: Android ARM64 compatibility APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, upgrade/v1.3.1-android10-dual-install]
     paths:
       - "web/index.html"
       - "android/**"
@@ -62,7 +62,7 @@ jobs:
       - name: Upload compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: AutoClaw2API-1.3.3-Android-arm64-compat
+          name: AutoClaw2API-1.3.1-Honor9X-Android-arm64
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14

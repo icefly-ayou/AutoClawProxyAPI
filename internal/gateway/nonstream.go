@@ -116,9 +116,11 @@ type sseChunk struct {
 		Index        int    `json:"index"`
 		FinishReason string `json:"finish_reason"`
 		Delta        struct {
-			Role      string `json:"role"`
-			Content   string `json:"content"`
-			ToolCalls []struct {
+			Role             string `json:"role"`
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -142,15 +144,20 @@ type sseChunk struct {
 // 文本内容按 choice 累加；tool_calls 按 index 合并片段；usage 取最后
 // 一帧携带的值（流式末尾帧带完整 usage）。
 func aggregateChatCompletionStream(body io.Reader, requestedModel string) ([]byte, int, error) {
+	return aggregateChatCompletionStreamWithOptions(body, requestedModel, false)
+}
+
+func aggregateChatCompletionStreamWithOptions(body io.Reader, requestedModel string, hideReasoning bool) ([]byte, int, error) {
 	var (
-		chunks   int
-		id       string
-		model    string
-		created  int64
-		contents = map[int]*bytes.Buffer{}
-		reasons  = map[int]string{}
-		tools    = map[int][]map[string]any{}
-		usage    map[string]any
+		chunks     int
+		id         string
+		model      string
+		created    int64
+		contents   = map[int]*bytes.Buffer{}
+		reasonings = map[int]*bytes.Buffer{}
+		reasons    = map[int]string{}
+		tools      = map[int][]map[string]any{}
+		usage      map[string]any
 	)
 	scanSSEData(body, func(data []byte) bool {
 		trimmed := bytes.TrimSpace(data)
@@ -176,6 +183,18 @@ func aggregateChatCompletionStream(body io.Reader, requestedModel string) ([]byt
 				contents[ch.Index] = &bytes.Buffer{}
 			}
 			contents[ch.Index].WriteString(ch.Delta.Content)
+			if !hideReasoning {
+				rText := ch.Delta.ReasoningContent
+				if rText == "" {
+					rText = ch.Delta.Reasoning
+				}
+				if rText != "" {
+					if _, ok := reasonings[ch.Index]; !ok {
+						reasonings[ch.Index] = &bytes.Buffer{}
+					}
+					reasonings[ch.Index].WriteString(rText)
+				}
+			}
 			if ch.FinishReason != "" {
 				reasons[ch.Index] = ch.FinishReason
 			}
@@ -218,6 +237,11 @@ func aggregateChatCompletionStream(body io.Reader, requestedModel string) ([]byt
 			content = buf.String()
 		}
 		msg := map[string]any{"role": "assistant", "content": content}
+		if !hideReasoning {
+			if rbuf, ok := reasonings[idx]; ok && rbuf.Len() > 0 {
+				msg["reasoning_content"] = rbuf.String()
+			}
+		}
 		if tc, ok := tools[idx]; ok && len(tc) > 0 {
 			msg["tool_calls"] = tc
 		}

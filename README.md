@@ -5,13 +5,19 @@
 > **⚠️ 重要合规提示**：本项目仅限个人学习与技术研究使用，严禁用于任何商业售卖、API 转售、有偿代搭、代充代刷、公开/收费共享池或任何违反上游平台服务条款与法律法规的用途。下载、编译或使用本项目即表示您已阅读并同意文末[免责声明](#免责声明)。
 
 - **作者**：`VILK`
-- **版本**：`v1.3.0`
+- **版本**：`v1.3.1`
 - **许可证**：[MIT License](LICENSE)
 - **技术栈**：Go 1.24+ 纯标准库（零第三方运行时依赖，不启用 CGO，单页控制台使用 `go:embed` 内嵌）
 
 ---
 
-## 更新日志（v1.3.0）
+## 更新日志（v1.3.1）
+
+- **全模型深度思考开关与推理档位**：控制台「模型路由」新增一键式 **「关闭 / 最低思考 · 轻量 low · 深度 high · 最高 max · 跟随上游（默认）」** 档位切换，实时热生效；同时支持模型名后缀 `-nothink` / `-think-low` / `-think-high` / `-think-max` / `-think` 与请求体 `thinking` / `reasoning_effort` 参数按次覆盖。
+- **Auto 系列真 0 思考通道（`zai_auto` / `zai_auto-fast`）**：AutoClaw 上游服务端仅 Anthropic（Claude）格式（`/autoclaw-proxy/proxy/autoclaw/v1/messages` + `thinking: {"type":"disabled"}`）支持关闭思考，直连上游 OpenAI 格式无法关闭；本网关在内部自动完成双向格式转换，选「关闭 / 最低思考」后客户端继续使用 **OpenAI Chat / OpenAI Responses / Anthropic（Claude）** 任意入口格式均可实现真正 0 思考秒回（含流式、非流式与 `tool_calls`），无需手动修改客户端格式。
+- **强制思考模型最低档降级（`GLM-5.3` / `5.3-Flash` / `5.4` 等）**：针对上游硬性禁止关闭思考的模型（直传关闭会报 `HTTP 400 [1210]`），选「关闭 / 最低思考」时自动降为上游支持的最低思考档 `reasoning_effort: "low"`（实测 `zai_glm-5.4` 思考量直降 75%+、耗时减半，绝不报 400），并支持按需隐藏其 `low` 档思考过程输出；也可直接切换 `low / high / max` 档位。
+
+### 历史版本（v1.3.0）
 
 - **新增 Android ARM64 手机版（Release APK）**：内置纯 Go 编译的 `libautoclaw2api.so` 与前台保活服务（`FOREGROUND_SERVICE_DATA_SYNC`，常驻通知支持一键停止服务），监听 `127.0.0.1:8080`，数据目录隔离在 App 私有 `filesDir` 内。
 - **Android DNS 与 VPN 兼容**：新增 `internal/netx/dns_android.go` 重写纯 Go 默认解析器，优先复用系统/VPN（Clash、v2rayNG Fake-IP）DNS，不可用时自动兜底 `8.8.8.8` / `1.1.1.1` / `223.5.5.5`；`GOOS=android` 下 `mihomo` 自动优雅跳过，不阻塞代理池与直连。

@@ -10,8 +10,8 @@ android {
         applicationId "com.vilk.autoclaw2api"
         minSdk 26
         targetSdk 34
-        versionCode 133
-        versionName "1.3.3"
+        versionCode 131
+        versionName "1.3.1"
 
         ndk {
             abiFilters "arm64-v8a"
@@ -32,8 +32,8 @@ android {
 
     buildTypes {
         release {
-            // Install alongside the official build; keep its data untouched.
-            applicationIdSuffix ".compat"
+            // Separate package keeps the previous compatibility app and its data intact.
+            applicationIdSuffix ".compat131"
             minifyEnabled false
             shrinkResources false
             def ksFile = file("../keystore/autoclaw2api-release.jks")
