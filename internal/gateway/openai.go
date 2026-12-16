@@ -184,6 +184,16 @@ func (s *Server) streamOpenAIPassthrough(w http.ResponseWriter, body io.Reader, 
 	}
 }
 
+func (s *Server) buildThinkingPolicy(target accounts.RouteTarget) protocol.ThinkingPolicy {
+	tcfg := s.cfgMgr.Get().Thinking
+	return protocol.ThinkingPolicy{
+		Mode:                      tcfg.Mode,
+		HideReasoningWhenDisabled: tcfg.HideReasoningWhenDisabled,
+		AllowClientOverride:       tcfg.AllowClientOverride,
+		ModelOverride:             target.ThinkingOverride,
+	}
+}
+
 // executeChatWithFailover 执行带短时会话粘性、指数退避与自动切号故障转移的非流式对话请求。
 //
 // 主路径为内部流式聚合（见 nonstream.go）：先改发 stream:true，聚合 SSE
@@ -241,12 +251,39 @@ func (s *Server) executeChatDirectWithFailover(ctx context.Context, requestedMod
 			}
 			continue
 		}
-		respBytes, errCall := protocol.ChatCompletion(ctx, client, protocol.ChatRequest{
-			BaseURL: baseURL,
-			Token:   acc.Cred.AccessToken,
-			Model:   target.UpstreamModel,
-			Body:    chatBody,
-		})
+		policy := s.buildThinkingPolicy(target)
+		decision := protocol.ResolveThinkingDecision(chatBody, target.UpstreamModel, policy)
+		var respBytes []byte
+		var errCall error
+		if decision.UseAnthropicDisable {
+			anthBody, convErr := translator.OpenAIToAnthropicRequest(chatBody, target.UpstreamModel, true)
+			if convErr == nil {
+				anthResp, errAnth := protocol.AnthropicMessages(ctx, client, protocol.ChatRequest{
+					BaseURL: baseURL,
+					Token:   acc.Cred.AccessToken,
+					Model:   target.UpstreamModel,
+					Body:    anthBody,
+				})
+				if errAnth == nil {
+					respBytes, errCall = translator.AnthropicToOpenAIResponse(anthResp, target.UpstreamModel)
+				} else {
+					errCall = errAnth
+				}
+			} else {
+				errCall = convErr
+			}
+		} else {
+			outboundBody := protocol.ApplyThinkingToOpenAIBody(chatBody, decision, policy.AllowClientOverride)
+			respBytes, errCall = protocol.ChatCompletion(ctx, client, protocol.ChatRequest{
+				BaseURL: baseURL,
+				Token:   acc.Cred.AccessToken,
+				Model:   target.UpstreamModel,
+				Body:    outboundBody,
+			})
+			if errCall == nil && decision.HideReasoning {
+				respBytes = stripReasoningFromOpenAIResponse(respBytes)
+			}
+		}
 		if errCall == nil {
 			s.pool.ReportSuccess(acc.ID)
 			return respBytes, acc, nil
@@ -313,12 +350,40 @@ func (s *Server) executeChatStreamWithFailover(ctx context.Context, requestedMod
 			}
 			continue
 		}
-		resp, errCall := protocol.ChatCompletionStream(ctx, client, protocol.ChatRequest{
-			BaseURL: baseURL,
-			Token:   acc.Cred.AccessToken,
-			Model:   target.UpstreamModel,
-			Body:    chatBody,
-		})
+		policy := s.buildThinkingPolicy(target)
+		decision := protocol.ResolveThinkingDecision(chatBody, target.UpstreamModel, policy)
+		var resp *http.Response
+		var errCall error
+		if decision.UseAnthropicDisable {
+			anthBody, convErr := translator.OpenAIToAnthropicRequest(chatBody, target.UpstreamModel, true)
+			if convErr == nil {
+				anthResp, errAnth := protocol.AnthropicMessagesStream(ctx, client, protocol.ChatRequest{
+					BaseURL: baseURL,
+					Token:   acc.Cred.AccessToken,
+					Model:   target.UpstreamModel,
+					Body:    anthBody,
+				})
+				if errAnth == nil {
+					anthResp.Body = translator.WrapAnthropicSSEAsOpenAI(anthResp.Body, target.UpstreamModel)
+					resp = anthResp
+				} else {
+					errCall = errAnth
+				}
+			} else {
+				errCall = convErr
+			}
+		} else {
+			outboundBody := protocol.ApplyThinkingToOpenAIBody(chatBody, decision, policy.AllowClientOverride)
+			resp, errCall = protocol.ChatCompletionStream(ctx, client, protocol.ChatRequest{
+				BaseURL: baseURL,
+				Token:   acc.Cred.AccessToken,
+				Model:   target.UpstreamModel,
+				Body:    outboundBody,
+			})
+			if errCall == nil && decision.HideReasoning {
+				resp.Body = stripReasoningFromOpenAISSE(resp.Body)
+			}
+		}
 		if errCall == nil {
 			s.pool.ReportSuccess(acc.ID)
 			return resp, acc, nil
@@ -446,4 +511,134 @@ func writeOpenAIUpstreamError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeOpenAIError(w, http.StatusBadGateway, "upstream_error", err.Error())
+}
+
+// stripReasoningFromOpenAIResponse 从非流式 OpenAI Chat Completions 响应中移除 reasoning_content / reasoning 字段。
+func stripReasoningFromOpenAIResponse(raw []byte) []byte {
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return raw
+	}
+	choices, ok := payload["choices"].([]any)
+	if !ok {
+		return raw
+	}
+	changed := false
+	for _, chRaw := range choices {
+		ch, ok := chRaw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if msg, ok := ch["message"].(map[string]any); ok {
+			for _, k := range []string{"reasoning_content", "reasoning"} {
+				if _, exists := msg[k]; exists {
+					delete(msg, k)
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// stripReasoningFromOpenAISSE 包装上游 OpenAI SSE 流，过滤掉强制思考模型（GLM-5.3/5.4）在 low 档下的思考过程字段。
+// 覆盖全部三入口（/v1/chat/completions、/v1/responses、/v1/messages）的流式与内部流式聚合非流式路径。
+func stripReasoningFromOpenAISSE(upstream io.ReadCloser) io.ReadCloser {
+	pr, pw := io.Pipe()
+	go func() {
+		defer func() { _ = upstream.Close() }()
+		defer func() { _ = pw.Close() }()
+
+		reader := bufio.NewReaderSize(upstream, 64*1024)
+		for {
+			line, err := reader.ReadBytes('\n')
+			if len(line) > 0 {
+				trimmed := bytes.TrimSpace(line)
+				if bytes.HasPrefix(trimmed, []byte("data:")) {
+					payloadBytes := bytes.TrimSpace(trimmed[5:])
+					if bytes.Equal(payloadBytes, []byte("[DONE]")) {
+						if _, wErr := pw.Write([]byte("data: [DONE]\n\n")); wErr != nil {
+							return
+						}
+					} else if len(payloadBytes) > 0 {
+						filtered, keep := filterOpenAISSEChunkReasoning(payloadBytes)
+						if keep {
+							if _, wErr := pw.Write([]byte("data: ")); wErr != nil {
+								return
+							}
+							if _, wErr := pw.Write(filtered); wErr != nil {
+								return
+							}
+							if _, wErr := pw.Write([]byte("\n\n")); wErr != nil {
+								return
+							}
+						}
+					}
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return pr
+}
+
+// filterOpenAISSEChunkReasoning 删除单个 OpenAI SSE JSON 帧中的 delta.reasoning_content / delta.reasoning；
+// 若删完后该帧不含任何 content、role、tool_calls、finish_reason 或 usage，则返回 keep=false 跳过空帧。
+func filterOpenAISSEChunkReasoning(raw []byte) ([]byte, bool) {
+	var chunk map[string]any
+	if err := json.Unmarshal(raw, &chunk); err != nil {
+		return raw, true
+	}
+	choices, ok := chunk["choices"].([]any)
+	if !ok {
+		return raw, true
+	}
+	hadReasoning := false
+	hasMeaningful := chunk["usage"] != nil
+	for _, chRaw := range choices {
+		ch, ok := chRaw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if fr, _ := ch["finish_reason"].(string); fr != "" {
+			hasMeaningful = true
+		}
+		if delta, ok := ch["delta"].(map[string]any); ok {
+			for _, k := range []string{"reasoning_content", "reasoning"} {
+				if _, exists := delta[k]; exists {
+					delete(delta, k)
+					hadReasoning = true
+				}
+			}
+			if c, _ := delta["content"].(string); c != "" {
+				hasMeaningful = true
+			}
+			if role, _ := delta["role"].(string); role != "" {
+				hasMeaningful = true
+			}
+			if tc, okTC := delta["tool_calls"].([]any); okTC && len(tc) > 0 {
+				hasMeaningful = true
+			}
+		}
+	}
+	if !hadReasoning {
+		return raw, true
+	}
+	if !hasMeaningful {
+		return nil, false
+	}
+	out, err := json.Marshal(chunk)
+	if err != nil {
+		return raw, true
+	}
+	return out, true
 }
